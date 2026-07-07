@@ -5,7 +5,7 @@ A Spring Boot application for tracking courier locations and calculating distanc
 ## Overview
 
 - Accept streaming-like courier location updates: `courierId`, `lat`, `lng`, and server-side timestamp.
-- Load Migros store coordinates from `src/main/resources/stores.json` on startup.
+- Load store coordinates from `src/main/resources/stores.json` on startup.
 - Persist courier locations.
 - Detect store entrances when a courier is within the configured proximity threshold.
 - Ignore same courier/same store re-entry within the configured re-entry window.
@@ -91,7 +91,7 @@ Kafka is required for the main HTTP location flow because `POST /api/courier` pu
 
 ## Quick Manual Test
 
-Send a courier location exactly at Ataşehir MMM Migros:
+Send a courier location exactly at a store:
 
 ```sh
 curl -i -X POST http://localhost:8080/api/courier \
@@ -351,5 +351,5 @@ These can be used for manual testing against the courier location endpoint.
 ## Notes And Tradeoffs
 
 - Total distance is calculated in application code by loading courier locations ordered by timestamp. This is simple and appropriate for the case scope.
-- Store entrance detection currently scans the loaded store list and calculates distance in memory. This is acceptable for the small static Migros store list provided in the case.
+- Store entrance detection currently scans the loaded store list and calculates distance in memory. This is acceptable for the small static store list provided in the case.
 - Kafka is part of the runtime path. For a fully synchronous version, the controller could call the service directly, but this implementation intentionally models location updates as events.
