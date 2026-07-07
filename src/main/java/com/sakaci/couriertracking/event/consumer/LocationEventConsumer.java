@@ -6,6 +6,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 import lombok.RequiredArgsConstructor;
 
+import com.sakaci.couriertracking.config.CourierTrackingProperties;
 import com.sakaci.couriertracking.domain.entity.Store;
 import com.sakaci.couriertracking.event.LocationUpdateEvent;
 import com.sakaci.couriertracking.service.StoreService;
@@ -15,8 +16,7 @@ import com.sakaci.couriertracking.service.StoreEntranceService;
 @Service
 @RequiredArgsConstructor
 public class LocationEventConsumer {
-    private static final double PROXIMITY_THRESHOLD_METERS = 100.0;
-
+    private final CourierTrackingProperties properties;
     private final CourierLocationService courierLocationService;
     private final StoreService storeService;
     private final StoreEntranceService entranceService;
@@ -35,7 +35,7 @@ public class LocationEventConsumer {
         List<Store> nearbyStores = storeService.findNearbyStores(
             event.getLat(),
             event.getLng(),
-            PROXIMITY_THRESHOLD_METERS
+            properties.proximityThresholdMeters()
         );
 
         // 3. Process store entrances
@@ -43,7 +43,7 @@ public class LocationEventConsumer {
             entranceService.processPotentialEntrance(
                 event.getCourierId(),
                 store,
-                PROXIMITY_THRESHOLD_METERS, // We know they're within threshold
+                properties.proximityThresholdMeters(), // We know they're within threshold
                 event.getTimestamp()
             )
         );

@@ -11,6 +11,8 @@ import java.util.UUID;
 @Repository
 public interface StoreEntranceRepository extends JpaRepository<StoreEntrance, UUID> {
 
-    Optional<StoreEntrance> findLastByCourierIdAndStoreId(String courierId, UUID storeId);
+    Optional<StoreEntrance> findTopByCourierIdAndStoreIdOrderByEntranceTimeDesc(String courierId, UUID storeId);
+
+    long countByCourierIdAndStoreId(String courierId, UUID storeId);
     
 }

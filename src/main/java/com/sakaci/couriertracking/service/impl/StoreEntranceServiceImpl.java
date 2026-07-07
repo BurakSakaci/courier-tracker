@@ -7,6 +7,7 @@ import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.sakaci.couriertracking.config.CourierTrackingProperties;
 import com.sakaci.couriertracking.domain.entity.Store;
 import com.sakaci.couriertracking.domain.entity.StoreEntrance;
 import com.sakaci.couriertracking.domain.repository.StoreEntranceRepository;
@@ -21,14 +22,14 @@ import lombok.extern.slf4j.Slf4j;
 public class StoreEntranceServiceImpl implements StoreEntranceService {
     
     private final StoreEntranceRepository entranceRepository;
-    private static final long REENTRY_THRESHOLD_MINUTES = 1;
+    private final CourierTrackingProperties properties;
 
     @Transactional
     @Override
     public void processPotentialEntrance(String courierId, Store store, 
                                        double distance, Instant timestamp) {
         Optional<StoreEntrance> lastEntrance = entranceRepository
-            .findLastByCourierIdAndStoreId(courierId, store.getId());
+            .findTopByCourierIdAndStoreIdOrderByEntranceTimeDesc(courierId, store.getId());
             
         if (lastEntrance.isEmpty() || 
             isOutsideReentryWindow(lastEntrance.get(), timestamp)) {
@@ -44,6 +45,6 @@ public class StoreEntranceServiceImpl implements StoreEntranceService {
 
     private boolean isOutsideReentryWindow(StoreEntrance lastEntrance, Instant newTimestamp) {
         Instant lastTime = lastEntrance.getEntranceTime();
-        return Duration.between(lastTime, newTimestamp).toMinutes() >= REENTRY_THRESHOLD_MINUTES;
+        return Duration.between(lastTime, newTimestamp).toMinutes() >= properties.reentryMinutesThreshold();
     }
 }
