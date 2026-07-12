@@ -70,6 +70,9 @@ app:
       store-entrances: store-entrance-events
       location-updates-dlq: location-update-topic.dlq
       store-entrances-dlq: store-entrance-topic.dlq
+    partitions: ${KAFKA_TOPIC_PARTITIONS:3}
+    replication-factor: ${KAFKA_TOPIC_REPLICATION_FACTOR:1}
+    listener-concurrency: ${KAFKA_LISTENER_CONCURRENCY:3}
 
 # Actuator Endpoints
 management:
