@@ -4,36 +4,34 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.springframework.stereotype.Service;
 
 import com.sakaci.couriertracking.service.DistanceCalculatorService;
 import com.sakaci.couriertracking.strategy.DistanceCalculationStrategy;
-import com.sakaci.couriertracking.strategy.HaversineStrategy;
-import com.sakaci.couriertracking.strategy.VincentyStrategy;
 
-import jakarta.annotation.PostConstruct;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class DistanceCalculatorServiceImpl implements DistanceCalculatorService {
     private final Map<String, DistanceCalculationStrategy> strategies = new ConcurrentHashMap<>();
-    private String activeStrategy = "haversineStrategy";
+    private final AtomicReference<String> activeStrategy = new AtomicReference<>("haversineStrategy");
 
-
-    @PostConstruct
-    public void init() {
-        strategies.put("haversineStrategy", new HaversineStrategy());
-        strategies.put("vincentyStrategy", new VincentyStrategy());
+    public DistanceCalculatorServiceImpl(Map<String, DistanceCalculationStrategy> strategies) {
+        this.strategies.putAll(strategies);
     }
 
     @Override
     public double calculateDistance(double lat1, double lng1, double lat2, double lng2) {
-        log.info("Calculating distance using strategy: {}", activeStrategy);
-        return strategies.get(activeStrategy)
+        String strategyName = activeStrategy.get();
+        log.info("Calculating distance using strategy: {}", strategyName);
+        DistanceCalculationStrategy strategy = strategies.get(strategyName);
+        if (strategy == null) {
+            throw new IllegalStateException("Active distance strategy is not registered: " + strategyName);
+        }
+        return strategy
                .calculateDistance(lat1, lng1, lat2, lng2);
     }
     
@@ -45,7 +43,7 @@ public class DistanceCalculatorServiceImpl implements DistanceCalculatorService 
     @Override
     public void setActiveStrategy(String strategyName) {
         if (strategies.containsKey(strategyName)) {
-            this.activeStrategy = strategyName;
+            activeStrategy.set(strategyName);
         } else {
             throw new IllegalArgumentException("Unknown strategy: " + strategyName);
         }

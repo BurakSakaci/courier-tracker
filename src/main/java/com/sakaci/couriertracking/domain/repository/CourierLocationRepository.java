@@ -13,6 +13,7 @@ import java.util.UUID;
 
 @Repository
 public interface CourierLocationRepository extends JpaRepository<CourierLocation, UUID> {
+    long countByCourierId(String courierId);
     
     @Query("SELECT cl FROM CourierLocation cl " +
            "WHERE cl.courierId = :courierId " +

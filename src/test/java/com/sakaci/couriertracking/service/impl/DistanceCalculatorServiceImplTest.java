@@ -1,9 +1,12 @@
 package com.sakaci.couriertracking.service.impl;
 
+import com.sakaci.couriertracking.strategy.HaversineStrategy;
+import com.sakaci.couriertracking.strategy.VincentyStrategy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -16,8 +19,10 @@ class DistanceCalculatorServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        distanceCalculatorService = new DistanceCalculatorServiceImpl();
-        distanceCalculatorService.init();
+        distanceCalculatorService = new DistanceCalculatorServiceImpl(Map.of(
+                "haversineStrategy", new HaversineStrategy(),
+                "vincentyStrategy", new VincentyStrategy()
+        ));
     }
 
     @Test
@@ -35,25 +40,19 @@ class DistanceCalculatorServiceImplTest {
 
     @Test
     void setActiveStrategy_switchesStrategy() {
-        distanceCalculatorService.setActiveStrategy("vincentyStrategy");
-        assertEquals("vincentyStrategy", 
-            getActiveStrategy(distanceCalculatorService));
+        DistanceCalculatorServiceImpl service = new DistanceCalculatorServiceImpl(Map.of(
+                "haversineStrategy", (lat1, lon1, lat2, lon2) -> 1.0,
+                "vincentyStrategy", (lat1, lon1, lat2, lon2) -> 2.0
+        ));
+
+        service.setActiveStrategy("vincentyStrategy");
+
+        assertEquals(2.0, service.calculateDistance(10, 20, 30, 40));
     }
 
     @Test
     void setActiveStrategy_unknown_throws() {
         assertThrows(IllegalArgumentException.class, () ->
             distanceCalculatorService.setActiveStrategy("unknownStrategy"));
-    }
-
-    // Helper to access private field
-    private String getActiveStrategy(DistanceCalculatorServiceImpl service) {
-        try {
-            var f = DistanceCalculatorServiceImpl.class.getDeclaredField("activeStrategy");
-            f.setAccessible(true);
-            return (String) f.get(service);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
     }
 }
