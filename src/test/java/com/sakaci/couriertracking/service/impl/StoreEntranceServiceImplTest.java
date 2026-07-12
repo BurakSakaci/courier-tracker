@@ -1,11 +1,12 @@
 package com.sakaci.couriertracking.service.impl;
 
+import com.sakaci.couriertracking.config.CourierTrackingProperties;
 import com.sakaci.couriertracking.domain.entity.Store;
 import com.sakaci.couriertracking.domain.entity.StoreEntrance;
 import com.sakaci.couriertracking.domain.repository.StoreEntranceRepository;
 import org.instancio.Instancio;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 
 import java.time.Instant;
@@ -21,13 +22,21 @@ import org.junit.jupiter.api.extension.ExtendWith;
 class StoreEntranceServiceImplTest {
     @Mock
     private StoreEntranceRepository entranceRepository;
-    @InjectMocks
     private StoreEntranceServiceImpl storeEntranceService;
+
+    @BeforeEach
+    void setUp() {
+        storeEntranceService = new StoreEntranceServiceImpl(
+                entranceRepository,
+                new CourierTrackingProperties(100.0, 1)
+        );
+    }
 
     @Test
     void processPotentialEntrance_firstEntrance_savesEntrance() {
         Store store = Instancio.create(Store.class);
-        when(entranceRepository.findLastByCourierIdAndStoreId(any(), any())).thenReturn(Optional.empty());
+        when(entranceRepository.findTopByCourierIdAndStoreIdOrderByEntranceTimeDesc(any(), any()))
+                .thenReturn(Optional.empty());
         storeEntranceService.processPotentialEntrance("courier1", store, 10.0, Instant.now());
         verify(entranceRepository, times(1)).save(any(StoreEntrance.class));
     }
@@ -36,7 +45,8 @@ class StoreEntranceServiceImplTest {
     void processPotentialEntrance_outsideReentryWindow_savesEntrance() {
         Store store = Instancio.create(Store.class);
         StoreEntrance lastEntrance = Instancio.create(StoreEntrance.class);
-        when(entranceRepository.findLastByCourierIdAndStoreId(any(), any())).thenReturn(Optional.of(lastEntrance));
+        when(entranceRepository.findTopByCourierIdAndStoreIdOrderByEntranceTimeDesc(any(), any()))
+                .thenReturn(Optional.of(lastEntrance));
         // simulate outside reentry window
         Instant newTime = lastEntrance.getEntranceTime().plusSeconds(120);
         storeEntranceService.processPotentialEntrance("courier1", store, 10.0, newTime);
@@ -47,7 +57,8 @@ class StoreEntranceServiceImplTest {
     void processPotentialEntrance_withinReentryWindow_doesNotSave() {
         Store store = Instancio.create(Store.class);
         StoreEntrance lastEntrance = Instancio.create(StoreEntrance.class);
-        when(entranceRepository.findLastByCourierIdAndStoreId(any(), any())).thenReturn(Optional.of(lastEntrance));
+        when(entranceRepository.findTopByCourierIdAndStoreIdOrderByEntranceTimeDesc(any(), any()))
+                .thenReturn(Optional.of(lastEntrance));
         // simulate within reentry window
         Instant newTime = lastEntrance.getEntranceTime().plusSeconds(30);
         storeEntranceService.processPotentialEntrance("courier1", store, 10.0, newTime);

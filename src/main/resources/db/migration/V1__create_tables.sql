@@ -25,9 +25,11 @@ CREATE TABLE store_entrances (
 );
 
 CREATE INDEX courier_locations_courier_id_idx ON courier_locations(courier_id);
+CREATE INDEX courier_locations_courier_id_timestamp_idx ON courier_locations(courier_id, timestamp);
 CREATE INDEX store_entrances_courier_id_idx ON store_entrances(courier_id);
 CREATE INDEX store_entrances_store_id_idx ON store_entrances(store_id);
 CREATE INDEX store_entrances_time_idx ON store_entrances(entrance_time);
+CREATE INDEX store_entrances_courier_store_time_idx ON store_entrances(courier_id, store_id, entrance_time);
 
 -- select * from courier_locations;
 

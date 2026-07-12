@@ -1,241 +1,466 @@
 # Courier Tracker
 
-A Spring Boot application for tracking courier locations and calculating distances to nearby stores.
+Courier Tracker is a Spring Boot application built for courier tracking case. It receives courier location updates, persists courier movement, detects when couriers enter a 100 meter radius around stores, suppresses repeated same-store entrances within 1 minute, and exposes travelled distance calculations.
 
-## Overview
+The normal business flow is location-driven: store entrances are derived from real courier location updates. The application does not create fake courier location records when a store entrance event is processed.
 
-The Courier Tracker application allows tracking of courier locations and provides functionality to:
-- Record courier location updates
-- Calculate distances between couriers and stores
-- Detect when couriers are near stores
-- Calculate total distance traveled by couriers
-- Calculate last segment distance traveled by couriers
-- Record store entrances
-- Evict cache
+## Case Requirements
 
-## Features
+| Case Requirement | Implementation |
+| --- | --- |
+| Receive streaming courier geolocations | `POST /api/courier` publishes `LocationUpdateEvent` messages to Kafka. |
+| Persist courier locations | `LocationEventConsumer` records consumed location updates in `courier_locations`. |
+| Detect entrance within 100 meters of stores | `StoreService` checks loaded stores with the active distance strategy. |
+| Suppress same-store re-entry within 1 minute | `StoreEntranceService` checks the latest courier/store entrance before saving a new one. |
+| Query total courier travel distance | `GET /api/courier/total-distance/{courierId}` calculates distance from persisted locations. |
+| Use at least two design patterns | Strategy pattern for distance calculation, observer/listener pattern for entrance event handling. |
+| Provide easy run and test instructions | README plus detailed testing/manual/Kafka/cache docs. |
 
-- **Location Tracking**: Record and store courier locations with timestamps
-- **Distance Calculation**: Calculate distances between couriers and stores using pluggable strategies (Haversine, Vincenty, etc.)
-- **Store Entry Detection**: Detect when couriers enter the vicinity of a store
-- **Automatic Store Loading**: Load store data from a JSON file on application startup
+## Main Flow
 
-## Project Structure
-
+```text
+POST /api/courier
+  -> LocationUpdateEvent
+  -> Kafka topic: courier-locations
+  -> LocationEventConsumer
+  -> save CourierLocation
+  -> find nearby stores
+  -> save StoreEntrance when within radius and re-entry rule allows
 ```
-courier-tracker/
-├── src/
-│   ├── main/
-│   │   ├── java/com/sakaci/couriertracking/
-│   │   │   ├── config/                  # Configuration classes
-│   │   │   │   └── StoreLoader.java     # Loads store data from JSON file
-│   │   │   ├── controller/              # REST API controllers
-│   │   │   │   └── CourierTrackingController.java
-│   │   │   ├── domain/                  # Domain model
-│   │   │   │   ├── constants/           # Constants and enums
-│   │   │   │   ├── dto/                 # Data Transfer Objects
-│   │   │   │   ├── entity/              # JPA entities
-│   │   │   │   │   ├── CourierLocation.java
-│   │   │   │   │   ├── Store.java
-│   │   │   │   │   └── StoreEntrance.java
-│   │   │   │   └── repository/          # Spring Data JPA repositories
-│   │   │   ├── event/                   # Event handling
-│   │   │   ├── service/                 # Business logic services
-│   │   │   │   ├── CourierLocationService.java
-│   │   │   │   ├── DistanceCalculatorService.java
-│   │   │   │   ├── StoreEntranceService.java
-│   │   │   │   ├── StoreService.java
-│   │   │   │   └── impl/                # Service implementations
-│   │   │   ├── strategy/                # Distance calculation strategies (Haversine, Vincenty)
-│   │   │   └── util/                    # Utility classes
-│   │   └── resources/
-│   │       ├── application.yml          # Application configuration
-│   │       └── stores.json              # Store location data
-│   └── test/                            # Test classes
-├── .gradle/                             # Gradle cache
-├── build/                               # Build output
-├── gradle/                              # Gradle wrapper
-├── build.gradle                         # Gradle build configuration
-├── settings.gradle                      # Gradle settings
-└── README.md                            # This file
+
+Distance query flow:
+
+```text
+GET /api/courier/total-distance/{courierId}
+  -> load courier locations ordered by timestamp
+  -> sum segment distances with active DistanceCalculationStrategy
+  -> return raw meter value
 ```
+
+Auxiliary store entrance flow:
+
+```text
+POST /api/courier/store-entrance
+  -> StoreEntranceEvent
+  -> Kafka topic: store-entrance-events
+  -> StoreEntranceEventConsumer
+  -> StoreEntranceEventListener implementations
+```
+
+That auxiliary endpoint is useful for event injection/testing, but the primary case behavior detects entrances from location updates.
 
 ## Technology Stack
 
-- **Java 21**
-- **Spring Boot 3.4.5**: Modern, production-grade Spring applications
-- **Spring Data JPA**: Simplifies data access with JPA
-- **Spring Kafka**: Kafka messaging support
-- **Spring Cache (Caffeine, Redis)**: Fast in-memory and distributed caching !!! can be implemented 
-- **Flyway**: Database migrations
-- **H2 Database**: In-memory DB
-- **Lombok**: Reduces boilerplate code
-- **Gradle**: Build automation tool
-- **Testcontainers**: Integration testing with Kafka/PostgreSQL !!! can be implemented 
-- **Unit Tests**: Unit testing
-- **Strategy Pattern**: Pluggable distance calculation (Haversine, Vincenty, etc.)
-- **Observer Pattern**: Pluggable store entry detection with listeners
+- Java 21
+- Spring Boot 3.4.5
+- Spring Web
+- Spring Data JPA
+- Spring Kafka
+- Spring Cache with Caffeine
+- Redis dependency and local container, available for future distributed cache usage
+- Flyway
+- H2 in-memory database
+- Springdoc OpenAPI / Swagger UI
+- Logback
+- Lombok
+- Gradle
+- JUnit 5, Mockito, Instancio
 
-## API Endpoints
+## Design Highlights
 
-#### Courier APIs
+### Location-driven Entrance Detection
 
-- `POST /api/courier` : Record a courier's new location
-request body:
+Courier location records are the source of truth. Store entrances are derived business records created after proximity checks. This keeps total distance calculations clean because manual store entrance events do not insert artificial GPS points.
+
+### Strategy Pattern
+
+Distance calculation is pluggable through `DistanceCalculationStrategy`.
+
+Current strategies:
+
+- `haversineStrategy`
+- `vincentyStrategy`
+
+The active strategy can be changed through:
+
+```http
+POST /api/distance-calculation/strategy/{name}
+```
+
+### Observer / Listener Pattern
+
+Store entrance events are dispatched to `StoreEntranceEventListener` implementations. This keeps persistence and future side effects, such as notifications, separate.
+
+Current listeners:
+
+- `StoreEntrancePersistenceListener`
+- `StoreEntranceNotificationListener`
+
+### Kafka-backed Processing
+
+HTTP write endpoints publish Kafka events and return `202 Accepted`. The actual processing happens asynchronously in consumers.
+
+Kafka setup includes:
+
+- explicit topic beans
+- courier ID as Kafka message key
+- producer idempotence and `acks=all`
+- configurable partitions, replication factor, and listener concurrency
+- DLQ topics and exact source-topic routing
+
+### Caffeine Store Cache
+
+The store list is cached with Caffeine through Spring Cache.
+
+Current cache:
+
+| Cache | Data | Provider |
+| --- | --- | --- |
+| `stores` | list of stores from database | Caffeine |
+
+Redis is configured and available locally, but it is not the active Spring Cache provider today.
+
+## Project Structure
+
+```text
+courier-tracker/
+├── src/main/java/com/sakaci/couriertracking/
+│   ├── config/                  # App, Kafka, cache, OpenAPI, startup, store loading config
+│   ├── controller/              # REST APIs
+│   ├── domain/                  # DTOs, entities, repositories, constants
+│   ├── event/                   # Kafka events, producers, consumers, listeners
+│   ├── service/                 # Business services
+│   └── strategy/                # Distance calculation strategies
+├── src/main/resources/
+│   ├── application.yml
+│   ├── logback-spring.xml
+│   ├── stores.json
+│   ├── db/migration/
+│   └── mock_coordinates/
+├── src/test/java/               # Unit and integration-style tests
+├── docker-compose.yml
+├── Dockerfile
+├── build.gradle
+└── README.md
+```
+
+## Prerequisites
+
+- Java 21
+- Docker
+- Gradle wrapper, included in the repository
+
+Important local note:
+
+The project targets Java 21. If your machine defaults to a newer JDK, run Gradle with `JAVA_HOME` pointed to Java 21.
+
+Example:
+
+```sh
+JAVA_HOME=/Library/Java/JavaVirtualMachines/corretto-21.0.7/Contents/Home ./gradlew test
+```
+
+## Running Locally
+
+Start infrastructure:
+
+```sh
+docker compose up -d
+```
+
+This starts:
+
+- Kafka
+- Zookeeper
+- Redis
+
+Run the app:
+
+```sh
+./gradlew bootRun
+```
+
+The app starts on:
+
+```text
+http://localhost:8080
+```
+
+Health check:
+
+```sh
+curl http://localhost:8080/actuator/health
+```
+
+Expected:
+
 ```json
 {
-  "courierId": "123e4567-e89b-12d3-a456-426614174000",
+  "status": "UP"
+}
+```
+
+## Quick Case Demo
+
+Send a courier location at a store:
+
+```sh
+curl -i -X POST http://localhost:8080/api/courier \
+  -H "Content-Type: application/json" \
+  -d '{
+    "courierId": "courier-1",
+    "lat": 40.9923307,
+    "lng": 29.1244229
+  }'
+```
+
+Expected response:
+
+```http
+202 Accepted
+```
+
+Send another nearby location:
+
+```sh
+curl -i -X POST http://localhost:8080/api/courier \
+  -H "Content-Type: application/json" \
+  -d '{
+    "courierId": "courier-1",
+    "lat": 40.9930000,
+    "lng": 29.1244229
+  }'
+```
+
+Query total distance:
+
+```sh
+curl http://localhost:8080/api/courier/total-distance/courier-1
+```
+
+Example response:
+
+```json
+74.443
+```
+
+The response is a raw numeric meter value.
+
+## API Documentation
+
+OpenAPI documentation is generated with Springdoc.
+
+After starting the application:
+
+- Swagger UI: [http://localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html)
+- OpenAPI JSON: [http://localhost:8080/v3/api-docs](http://localhost:8080/v3/api-docs)
+
+Swagger UI includes request examples, validation metadata, endpoint descriptions, and response codes.
+
+## API Summary
+
+### Courier APIs
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/api/courier` | Accept courier location update and publish Kafka event |
+| `GET` | `/api/courier/total-distance/{courierId}` | Return total travelled distance in meters |
+| `GET` | `/api/courier/last-distance/{courierId}` | Return latest segment distance in meters |
+| `POST` | `/api/courier/store-entrance` | Publish auxiliary store entrance event |
+| `POST` | `/api/courier/evict-cache` | Clear active Spring caches |
+
+Location request:
+
+```json
+{
+  "courierId": "courier-1",
   "lat": 40.9923307,
   "lng": 29.1244229
 }
 ```
 
-- `GET /api/courier/total-distance/{courierId}` : Get the total distance traveled by a courier
-response body:
-```json
-{
-  "totalDistance": 123456.78
-}
-```
+Store entrance event request:
 
-- `GET /api/courier/last-distance/{courierId}` : Get the last segment distance traveled by a courier
-response body:
 ```json
 {
-  "lastDistance": 123456.78
-}
-```
-- `POST /api/courier/store-entrance` : Record a courier's store entrance
-request body:
-```json
-{
-  "courierId": "123e4567-e89b-12d3-a456-426614174000",
+  "courierId": "courier-1",
   "storeId": "123e4567-e89b-12d3-a456-426614174000"
 }
 ```
 
-- `POST /api/courier/evict-cache` : Evict the cache
+Validation:
 
-#### Distance Calculation APIs
+- latitude must be between `-90` and `90`
+- longitude must be between `-180` and `180`
+- courier ID cannot be blank
+- store ID cannot be null for store entrance events
 
-- `GET /api/distance-calculation/strategies` : List available distance calculation strategies
-response body:
-```json
-{
-  "strategies": ["haversine", "vincenty"]
-}
-```
-- `POST /api/distance-calculation/strategy/{name}` : Set the active distance calculation strategy (e.g., haversine, vincenty)
-request body:
-```json
-{
-  "strategy": "haversine"
-}
-```
+### Distance Strategy APIs
 
-### Actuator Endpoints
-- `/actuator/health` : Health check
-- `/actuator/metrics` : Application metrics
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/distance-calculation/strategies` | List registered distance strategies |
+| `POST` | `/api/distance-calculation/strategy/{name}` | Set active strategy |
 
+Example:
 
-## Data Models
-
-### CourierLocation
-- `id`: Unique identifier (UUID)
-- `courierId`: Courier identifier
-- `lat`: Latitude
-- `lng`: Longitude
-- `timestamp`: Time when the location was recorded
-- `isStoreEntry`: Flag indicating if the courier is near a store
-
-### Store
-- `id`: Unique identifier (UUID)
-- `name`: Store name
-- `lat`: Latitude
-- `lng`: Longitude
-- `storeType`: Type of store
-
-### StoreEntrance
-- `id`: Unique identifier (UUID)
-- `courierId`: Courier identifier
-- `storeId`: Store identifier (UUID)
-- `entranceTime`: Time when the courier entered the store
-
-## Getting Started
-
-### Prerequisites
-- Java 21 (ensure `JAVA_HOME` points to a Java 21 installation)
-- Gradle (wrapper included)
-
-### Running the Application
-1. Clone the repository
-2. Navigate to the project directory
-3. Start dependencies if needed (Kafka, Redis; e.g. via Docker Compose)
-4. Don't forget to check stores.json, because it loads store data from this file on application startup
-5. Run the application:
-   ```sh
-   ./gradlew bootRun
-   ```
-   The app will start on port 8080 by default.
-
-### Building the Application
 ```sh
-./gradlew build
+curl -X POST http://localhost:8080/api/distance-calculation/strategy/vincentyStrategy
 ```
-
-### Running Tests
-```sh
-./gradlew test
-```
-Tests use JUnit, Instancio and Mockito.
-
-You can view test coverage report at `build/reports/jacoco/test/html/index.html`. After running tests, you can view the report. ./gradlew clean test jacocoTestReport 
-
-
-### Accessing the H2 Console
-- Visit [http://localhost:8080/h2-console](http://localhost:8080/h2-console) (enabled by default in dev)
-- JDBC URL: `jdbc:h2:mem:courierdb;DB_CLOSE_DELAY=-1`
-- User: `admin` | Password: `admin`
 
 ## Configuration
 
-Configuration is managed via `src/main/resources/application.yml` and environment variables.
+Main properties live in `src/main/resources/application.yml`.
 
-### Main Configuration Options
+| Property | Default | Description |
+| --- | --- | --- |
+| `server.port` | `8080` | HTTP server port |
+| `spring.datasource.url` | `jdbc:h2:mem:courierdb;DB_CLOSE_DELAY=-1` | H2 database URL |
+| `spring.jpa.hibernate.ddl-auto` | `validate` | Validate schema against Flyway migrations |
+| `spring.kafka.bootstrap-servers` | `localhost:29092` | Kafka bootstrap server |
+| `spring.kafka.consumer.group-id` | `courier-group` | Kafka consumer group |
+| `spring.cache.type` | `caffeine` | Declared cache type |
+| `app.store-data-file` | `classpath:stores.json` | Store coordinate source |
+| `app.proximity-threshold-meters` | `100` | Store entrance detection radius |
+| `app.reentry-minutes-threshold` | `1` | Same courier/same store suppression window |
+| `app.kafka.topics.location-updates` | `courier-locations` | Location update topic |
+| `app.kafka.topics.store-entrances` | `store-entrance-events` | Store entrance event topic |
+| `app.kafka.partitions` | `3` | Topic partitions for app-created topics |
+| `app.kafka.replication-factor` | `1` | Topic replication factor for local single-broker setup |
+| `app.kafka.listener-concurrency` | `3` | Kafka listener concurrency |
 
-- **Database**
-  - `spring.datasource.url` (default: `jdbc:h2:mem:courierdb;DB_CLOSE_DELAY=-1`)
-  - `spring.datasource.driver-class-name` (default: `org.h2.Driver`)
-  - `spring.datasource.username` / `spring.datasource.password` (default: `admin`/`admin`)
-  - For PostgreSQL, set `DATASOURCE_URL`, `DATASOURCE_DRIVER`, etc.
-- **JPA**
-  - `spring.jpa.hibernate.ddl-auto` (default: `validate`)
-  - `spring.jpa.show-sql` (default: `true`)
-- **H2 Console**
-  - `spring.h2.console.enabled` (default: `true`)
-  - `spring.h2.console.path` (default: `/h2-console`)
-- **Kafka**
-  - `spring.kafka.bootstrap-servers` (default: `localhost:29092`)
-  - Consumer/producer/serialization settings are configurable via env vars (see `application.yml`)
-- **Redis**
-  - `spring.data.redis.host` (default: `localhost`)
-  - `spring.data.redis.port` (default: `6379`)
-- **Cache**
-  - `spring.cache.type` (default: `caffeine`)
-  - `spring.cache.caffeine.spec` (default: `maximumSize=500,expireAfterWrite=1h`)
-- **Application**
-  - `app.store-data-file` (default: `classpath:stores.json`)
-  - `app.proximity-threshold-meters` (default: `100`)
-  - `app.reentry-minutes-threshold` (default: `1`)
-  - `app.kafka.topics.location-updates` (default: `courier-locations`)
-  - `app.kafka.topics.store-entrances` (default: `store-entrance-events`)
-- **Actuator**
-  - `/actuator/health`, `/actuator/info`, `/actuator/metrics`, `/actuator/kafka` enabled
-- **Server**
-  - `server.port` (default: `8080`)
+## Database
 
-All properties can be overridden via environment variables (see `${...}` syntax in `application.yml`).
+Flyway creates:
 
-### Mock Coordinates
+- `stores`
+- `courier_locations`
+- `store_entrances`
 
-You can check for mock_coordinates at `src/main/resources/mock_coordinates` to test manually.
+Indexes support:
+
+- courier location lookup by courier ID
+- ordered location reads by `(courier_id, timestamp)`
+- entrance lookup by courier and store
+- latest entrance checks by `(courier_id, store_id, entrance_time)`
+
+H2 console:
+
+- URL: [http://localhost:8080/h2-console](http://localhost:8080/h2-console)
+- JDBC URL: `jdbc:h2:mem:courierdb;DB_CLOSE_DELAY=-1`
+- User: `admin`
+- Password: `admin`
+
+## Kafka
+
+Kafka is required for the main write path.
+
+Current topics:
+
+| Topic | Purpose |
+| --- | --- |
+| `courier-locations` | location update events |
+| `store-entrance-events` | auxiliary store entrance events |
+| `location-update-topic.dlq` | location update dead-letter topic |
+| `store-entrance-topic.dlq` | store entrance dead-letter topic |
+
+The Kafka message key is `courierId`, preserving per-courier ordering within a topic partition.
+
+For deeper Kafka details, see [KAFKA_IMPLEMENTATION.md](KAFKA_IMPLEMENTATION.md).
+
+## Cache And Redis
+
+The active cache provider is Caffeine.
+
+Current behavior:
+
+- `StoreServiceImpl#getAllStores()` is cached with `@Cacheable("stores")`
+- cache entries expire after 1 hour
+- max cache size is 500
+- `POST /api/courier/evict-cache` clears active caches
+
+Redis is available through Docker and dependencies, but it is not the active cache provider. It is documented as future/distributed-cache infrastructure.
+
+For deeper cache details, see [CACHE_REDIS_CAFFEINE.md](CACHE_REDIS_CAFFEINE.md).
+
+## Logging
+
+Logging is configured in:
+
+```text
+src/main/resources/logback-spring.xml
+```
+
+Default behavior:
+
+- console logging for all profiles
+- rolling file logging outside the `test` profile
+- file path: `logs/courier-tracker.log`
+- archived logs under `logs/archived`
+- Kafka and Hibernate noise are kept quieter through logger levels
+
+Useful debug run:
+
+```sh
+APP_LOG_LEVEL=DEBUG KAFKA_LOG_LEVEL=WARN ./gradlew bootRun
+```
+
+Follow file logs:
+
+```sh
+tail -f logs/courier-tracker.log
+```
+
+## Testing
+
+Run all tests:
+
+```sh
+./gradlew clean test
+```
+
+If your shell defaults to a newer JDK, use Java 21 explicitly:
+
+```sh
+JAVA_HOME=/Library/Java/JavaVirtualMachines/corretto-21.0.7/Contents/Home ./gradlew clean test
+```
+
+Generate coverage:
+
+```sh
+./gradlew clean test jacocoTestReport
+```
+
+Test coverage includes:
+
+- distance strategies
+- courier location persistence
+- total and last distance calculation
+- store entrance re-entry rule
+- Kafka producers and consumers
+- Kafka JSON serialization
+- core location-to-entrance integration flow
+- OpenAPI endpoint availability
+- Spring context startup
+
+## Mock Coordinates
+
+Sample courier route files are available under:
+
+```text
+src/main/resources/mock_coordinates
+```
+
+They can be used for manual testing against `POST /api/courier`.
+
+## Reviewer Checklist
+
+- `docker compose up -d` starts Kafka, Zookeeper, and Redis.
+- `./gradlew bootRun` starts the application.
+- Swagger UI opens at `/swagger-ui.html`.
+- H2 contains the five stores from `stores.json`.
+- `POST /api/courier` returns `202 Accepted`.
+- First location near a store creates a store entrance.
+- Re-entry to the same store within 1 minute is suppressed.
+- Total distance endpoint returns a numeric meter value.
+- `./gradlew clean test` passes on Java 21.

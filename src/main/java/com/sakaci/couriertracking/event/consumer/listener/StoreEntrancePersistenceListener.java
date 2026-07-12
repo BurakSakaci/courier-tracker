@@ -8,11 +8,11 @@ import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.sakaci.couriertracking.config.CourierTrackingProperties;
 import com.sakaci.couriertracking.domain.entity.Store;
 import com.sakaci.couriertracking.domain.entity.StoreEntrance;
 import com.sakaci.couriertracking.domain.repository.StoreEntranceRepository;
 import com.sakaci.couriertracking.event.StoreEntranceEvent;
-import com.sakaci.couriertracking.service.CourierLocationService;
 import com.sakaci.couriertracking.service.StoreService;
 
 import lombok.RequiredArgsConstructor;
@@ -25,18 +25,16 @@ public class StoreEntrancePersistenceListener implements StoreEntranceEventListe
     
     private final StoreEntranceRepository storeEntranceRepository;
     private final StoreService storeService;
-    private final CourierLocationService courierLocationService;
-
-    private static final long REENTRY_THRESHOLD_MINUTES = 1;
+    private final CourierTrackingProperties properties;
 
     @Override
     @Transactional
     public void onStoreEntrance(StoreEntranceEvent event) {
         
-        checkStoreExists(event.getStoreId(), event.getCourierId());
+        findStoreOrThrow(event.getStoreId());
         
         Optional<StoreEntrance> lastEntrance = storeEntranceRepository
-            .findLastByCourierIdAndStoreId(event.getCourierId(), event.getStoreId());
+            .findTopByCourierIdAndStoreIdOrderByEntranceTimeDesc(event.getCourierId(), event.getStoreId());
             
         if (lastEntrance.isEmpty() || 
             isOutsideReentryWindow(lastEntrance.get(), event.getTimestamp())) {
@@ -54,19 +52,13 @@ public class StoreEntrancePersistenceListener implements StoreEntranceEventListe
 
     private boolean isOutsideReentryWindow(StoreEntrance lastEntrance, Instant newTimestamp) {
         Instant lastTime = lastEntrance.getEntranceTime();
-        return Duration.between(lastTime, newTimestamp).toMinutes() >= REENTRY_THRESHOLD_MINUTES;
+        return Duration.between(lastTime, newTimestamp).toMinutes() >= properties.reentryMinutesThreshold();
     }
     
-    private void checkStoreExists(UUID storeId, String courierId) {
-        Store store = storeService.getAllStores().stream().filter(s -> s.getId().equals(storeId))
+    private Store findStoreOrThrow(UUID storeId) {
+        return storeService.getAllStores().stream().filter(s -> s.getId().equals(storeId))
             .findAny()
             .orElseThrow(() -> new RuntimeException("Store not found"));
-        courierLocationService.recordLocation(
-            courierId,
-            store.getLat(),
-            store.getLng(),
-            Instant.now()
-        );
     }
     
 }
