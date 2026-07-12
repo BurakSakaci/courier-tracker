@@ -10,6 +10,13 @@ import com.sakaci.couriertracking.event.producer.LocationEventProducer;
 import com.sakaci.couriertracking.event.producer.StoreEntranceEventProducer;
 import com.sakaci.couriertracking.service.CourierLocationService;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
@@ -29,6 +36,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 @RestController
 @RequestMapping("/api/courier")
 @RequiredArgsConstructor
+@Tag(name = "Courier Tracking", description = "Courier location ingestion, distance queries, and cache operations")
 public class CourierTrackingController {
 
     private final LocationEventProducer locationEventProducer;
@@ -36,18 +44,48 @@ public class CourierTrackingController {
     private final CourierLocationService courierLocationService;
     private final CacheManager cacheManager;
 
+    @Operation(
+            summary = "Get total travel distance",
+            description = "Returns the total distance travelled by a courier in meters, calculated from persisted courier locations."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Total distance in meters",
+                    content = @Content(schema = @Schema(implementation = Double.class)))
+    })
     @GetMapping("/total-distance/{courierId}")
-    public ResponseEntity<Double> getTotalTravelDistance(@PathVariable String courierId) {
+    public ResponseEntity<Double> getTotalTravelDistance(
+            @Parameter(description = "Courier identifier", example = "courier-1")
+            @PathVariable String courierId) {
         Double distance = courierLocationService.getTotalTravelDistance(courierId);
         return ResponseEntity.ok(distance);
     }
     
+    @Operation(
+            summary = "Get last segment distance",
+            description = "Returns the distance in meters between the latest two recorded courier locations."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Last segment distance in meters",
+                    content = @Content(schema = @Schema(implementation = Double.class)))
+    })
     @GetMapping("/last-distance/{courierId}")
-    public ResponseEntity<Double> getLastTravelDistance(@PathVariable String courierId) {
+    public ResponseEntity<Double> getLastTravelDistance(
+            @Parameter(description = "Courier identifier", example = "courier-1")
+            @PathVariable String courierId) {
         Double distance = courierLocationService.getLastTravelDistance(courierId);
         return ResponseEntity.ok(distance);
     }
 
+    @Operation(
+            summary = "Record courier location",
+            description = "Accepts a courier location update and publishes it to Kafka. Persistence and store entrance detection happen asynchronously."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "202", description = "Location update accepted for asynchronous processing",
+                    content = @Content),
+            @ApiResponse(responseCode = "400", description = "Invalid request body",
+                    content = @Content(schema = @Schema(implementation = String.class)))
+    })
     @PostMapping
     public ResponseEntity<Void> recordLocation(@RequestBody @Valid CourierLocationDto dto) {
         LocationUpdateEvent event = new LocationUpdateEvent(
@@ -60,6 +98,16 @@ public class CourierTrackingController {
         return ResponseEntity.accepted().build();
     }
 
+    @Operation(
+            summary = "Publish store entrance event",
+            description = "Publishes an auxiliary store entrance event to Kafka. The primary case flow detects store entrances from courier location updates."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "202", description = "Store entrance event accepted for asynchronous processing",
+                    content = @Content),
+            @ApiResponse(responseCode = "400", description = "Invalid request body",
+                    content = @Content(schema = @Schema(implementation = String.class)))
+    })
     @PostMapping("/store-entrance")
     public ResponseEntity<Void> recordStoreEntrance(@RequestBody @Valid StoreEntranceDto dto) {
         StoreEntranceEvent event = new StoreEntranceEvent(
@@ -71,7 +119,14 @@ public class CourierTrackingController {
         return ResponseEntity.accepted().build();
     }
     
-    // cache eviction
+    @Operation(
+            summary = "Evict application caches",
+            description = "Clears all caches known to the active Spring CacheManager. Currently clears the Caffeine stores cache."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "202", description = "Caches evicted",
+                    content = @Content)
+    })
     @PostMapping("/evict-cache")
     public ResponseEntity<Void> evictCache() {
         cacheManager.getCacheNames().forEach(cacheName -> cacheManager.getCache(cacheName).clear());

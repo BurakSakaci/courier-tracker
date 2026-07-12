@@ -265,6 +265,17 @@ Strategy set to: vincentyStrategy
 - `GET /actuator/health`
 - `GET /actuator/metrics`
 
+## API Documentation
+
+OpenAPI documentation is generated with Springdoc.
+
+After starting the application, open:
+
+- Swagger UI: [http://localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html)
+- OpenAPI JSON: [http://localhost:8080/v3/api-docs](http://localhost:8080/v3/api-docs)
+
+Swagger UI includes the courier tracking endpoints, distance strategy endpoints, request examples, validation metadata, and expected response codes.
+
 ## Configuration
 
 Configuration is managed in `src/main/resources/application.yml`. Key properties:
