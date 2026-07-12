@@ -284,6 +284,42 @@ Configuration is managed in `src/main/resources/application.yml`. Key properties
 
 Thresholds are bound through `CourierTrackingProperties`, so changing `app.proximity-threshold-meters` or `app.reentry-minutes-threshold` changes runtime behavior.
 
+## Logging
+
+Logging is configured with `src/main/resources/logback-spring.xml`.
+
+Default behavior:
+
+- Console logs are enabled for every profile.
+- Rolling file logs are enabled outside the `test` profile.
+- File logs are written to `./logs/courier-tracker.log` by default.
+- Archived logs are compressed under `./logs/archived`.
+- Kafka, Hibernate SQL, JDBC bind values, and Hikari logs are quiet by default to keep application flow readable.
+- Hibernate `show-sql` is disabled by default so SQL output goes through configured loggers when explicitly enabled.
+
+Useful environment variables:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `APP_LOG_LEVEL` | `INFO` | Application package log level |
+| `ROOT_LOG_LEVEL` | `INFO` | Root log level outside tests |
+| `KAFKA_LOG_LEVEL` | `WARN` | Apache Kafka client log level |
+| `SPRING_KAFKA_LOG_LEVEL` | `WARN` | Spring Kafka log level |
+| `HIBERNATE_SQL_LOG_LEVEL` | `WARN` | Hibernate SQL logger level |
+| `HIBERNATE_BIND_LOG_LEVEL` | `WARN` | Hibernate bind parameter logger level |
+| `HIKARI_LOG_LEVEL` | `WARN` | HikariCP logger level |
+| `LOG_PATH` | `./logs` | Directory for file logs |
+| `LOG_FILE` | `./logs/courier-tracker.log` | Active log file path |
+| `LOG_MAX_FILE_SIZE` | `20MB` | Max size of each rolled file |
+| `LOG_HISTORY_DAYS` | `14` | Number of days to retain rolled logs |
+| `LOG_TOTAL_SIZE_CAP` | `1GB` | Total cap for archived logs |
+
+Example: follow application-level debug logs without Kafka noise:
+
+```sh
+APP_LOG_LEVEL=DEBUG KAFKA_LOG_LEVEL=WARN ./gradlew bootRun
+```
+
 ## Database
 
 Flyway creates three main tables:
